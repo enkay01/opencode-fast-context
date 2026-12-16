@@ -57,11 +57,10 @@ export default Plugin.define({
                 for (const candidate of verified) {
                     if (candidate.result !== "valid")
                         continue;
-                    const picked = await storedSelection().catch(() => undefined);
-                    if (picked)
-                        return picked;
                     try {
-                        await persistSelection(candidate.descriptor.id);
+                        const persisted = await persistSelection(candidate.descriptor.id, true);
+                        if (persisted)
+                            return persisted;
                     }
                     catch {
                         return null;
@@ -81,8 +80,10 @@ export default Plugin.define({
                 return config.decisionProvider;
             return autoSelect();
         };
-        const persistSelection = async (provider) => {
+        const persistSelection = async (provider, onlyIfUnselected = false) => {
             const previous = await storedSelection();
+            if (onlyIfUnselected && previous)
+                return previous;
             let wrote = false;
             try {
                 await ctx.storage.set(SELECTION_KEY, provider);

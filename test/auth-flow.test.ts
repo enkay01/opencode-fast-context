@@ -714,9 +714,12 @@ test("a pick made while the startup probe verifies is not overwritten", async ()
     const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
     let releaseVerify: () => void = () => {};
     const gate = new Promise<void>((resolve) => { releaseVerify = resolve; });
+    let markVerified: () => void = () => {};
+    const verified = new Promise<void>((resolve) => { markVerified = resolve; });
     const restore = stubFetch({
       decisions: async () => {
         await gate;
+        markVerified();
         return Response.json({ answers: { damaged: { type: "noul", noul: 0.9 } } });
       },
     });
@@ -729,7 +732,8 @@ test("a pick made while the startup probe verifies is not overwritten", async ()
       await plugin.setup(context as never);
       options.savedProvider = "jev";
       releaseVerify();
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await verified;
+      await new Promise((resolve) => setTimeout(resolve, 0));
       assert.equal(options.savedProvider, "jev");
       const status = (await handlers.get("status")!({})) as { provider: string };
       assert.equal(status.provider, "jev");
