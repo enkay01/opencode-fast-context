@@ -94,26 +94,31 @@ export default Plugin.define({
       if (config.decisionProvider) return config.decisionProvider;
       return autoSelect();
     };
-    const persistSelection = async (provider: ProviderKind, onlyIfUnselected = false): Promise<ProviderKind | undefined> => {
-      const previous = await storedSelection();
-      if (onlyIfUnselected && previous) return previous;
-      let wrote = false;
-      try {
-        await ctx.storage.set(SELECTION_KEY, provider);
-        wrote = true;
-        if (await storedSelection() === provider) return;
-      } catch {
-        const current = await storedSelection().catch(() => wrote ? provider : undefined);
-        if (current === provider && previous !== provider) {
-          try {
-            if (previous === undefined) await ctx.storage.remove(SELECTION_KEY);
-            else await ctx.storage.set(SELECTION_KEY, previous);
-          } catch {
-            throw new Error("Could not restore the previous provider. Check /fast-context auth status before searching.");
+    let selectionWrites: Promise<unknown> = Promise.resolve();
+    const persistSelection = (provider: ProviderKind, onlyIfUnselected = false): Promise<ProviderKind | undefined> => {
+      const write = selectionWrites.then(async () => {
+        const previous = await storedSelection();
+        if (onlyIfUnselected && previous) return previous;
+        let wrote = false;
+        try {
+          await ctx.storage.set(SELECTION_KEY, provider);
+          wrote = true;
+          if (await storedSelection() === provider) return;
+        } catch {
+          const current = await storedSelection().catch(() => wrote ? provider : undefined);
+          if (current === provider && previous !== provider) {
+            try {
+              if (previous === undefined) await ctx.storage.remove(SELECTION_KEY);
+              else await ctx.storage.set(SELECTION_KEY, previous);
+            } catch {
+              throw new Error("Could not restore the previous provider. Check /fast-context auth status before searching.");
+            }
           }
         }
-      }
-      throw new Error("Provider selection did not persist. Check OpenCode plugin storage and retry.");
+        throw new Error("Provider selection did not persist. Check OpenCode plugin storage and retry.");
+      });
+      selectionWrites = write.catch(() => {});
+      return write;
     };
     const root = ctx.location.project?.directory || ctx.location.directory;
     const integration = ctx.integration as unknown as IntegrationCredentialApi;
