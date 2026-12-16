@@ -1,5 +1,4 @@
-import { createJevProvider } from "./providers/systemone.ts";
-import { createGeminiProvider } from "./providers/gemini.ts";
+import { isProviderId, providerById, providerIdList, type ProviderId, type ProviderOverrides } from "./providers/registry.ts";
 import type { DecisionProvider } from "./providers/types.ts";
 import { normalizeAutoInvoke, type AutoInvoke } from "./guidance.ts";
 
@@ -10,12 +9,12 @@ export interface FastContextConfig {
    * `fast_context_search`; "off" adds nothing. Neither mode calls a provider.
    */
   autoInvoke?: AutoInvoke;
-  decisionProvider?: "jev" | "gemini";
+  decisionProvider?: ProviderId;
   /** Set by public option parsing so invalid selections fail before outbound work. */
   providerError?: string;
 }
 
-export type ProviderKind = "jev" | "gemini";
+export type ProviderKind = ProviderId;
 
 export interface ProviderResolution {
   provider: DecisionProvider | null;
@@ -25,33 +24,15 @@ export interface ProviderResolution {
   source?: "env" | "store";
 }
 
-/** Internal test seam; never exposed through plugin options. */
-export interface ProviderOverrides {
-  fetchImpl?: typeof fetch;
-  endpoint?: string;
-  geminiMinDecision?: number;
-}
-
-function createProvider(kind: ProviderKind, apiKey: string, overrides: ProviderOverrides): DecisionProvider {
-  const transport = overrides.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {};
-  return kind === "gemini"
-    ? createGeminiProvider({
-        apiKey,
-        ...transport,
-        ...(overrides.endpoint ? { endpoint: overrides.endpoint } : {}),
-        ...(overrides.geminiMinDecision === undefined ? {} : { minDecision: overrides.geminiMinDecision }),
-      })
-    : createJevProvider({ apiKey, ...transport, ...(overrides.endpoint ? { baseUrl: overrides.endpoint } : {}) });
-}
+export type { ProviderOverrides };
 
 export function readPublicConfig(options: Record<string, unknown> | undefined): FastContextConfig {
   const config: FastContextConfig = { autoInvoke: normalizeAutoInvoke(options?.autoInvoke) };
-  if (options?.decisionProvider === "jev") {
-    config.decisionProvider = "jev";
-  } else if (options?.decisionProvider === "gemini") {
-    config.decisionProvider = "gemini";
-  } else if (options?.decisionProvider !== undefined) {
-    config.providerError = 'Invalid decisionProvider: use "jev" or "gemini".';
+  const requested = options?.decisionProvider;
+  if (isProviderId(requested)) {
+    config.decisionProvider = requested;
+  } else if (requested !== undefined) {
+    config.providerError = `Invalid decisionProvider: use ${providerIdList()}.`;
   }
   return config;
 }
@@ -61,18 +42,14 @@ export function resolveProvider(
   overrides: ProviderOverrides = {},
   kind: ProviderKind = "jev",
 ): ProviderResolution {
-  const apiKey = kind === "gemini" ? env.GEMINI_API_KEY : env.TYPESAFE_API_KEY;
+  const descriptor = providerById(kind);
+  const apiKey = env[descriptor.envVarName];
   if (!apiKey) {
-    return {
-      provider: null,
-      error: kind === "gemini"
-        ? "GEMINI_API_KEY is not set and no Gemini credential is stored in OpenCode. Set GEMINI_API_KEY or run /fast-context auth in an interactive OpenCode session."
-        : "TYPESAFE_API_KEY is not set and no Fast Context credential is stored in OpenCode. Set TYPESAFE_API_KEY in the environment, or run /fast-context auth in an interactive OpenCode session to store a key. Fast Context does not fall back to local ranking.",
-    };
+    return { provider: null, error: descriptor.missingCredentialError };
   }
 
   return {
-    provider: createProvider(kind, apiKey, overrides),
+    provider: descriptor.createProvider(apiKey, overrides),
     error: null,
     source: "env",
   };
@@ -98,7 +75,7 @@ export async function resolveProviderAsync(
   if (!storedKey) return fromEnv;
 
   return {
-    provider: createProvider(kind, storedKey, overrides),
+    provider: providerById(kind).createProvider(storedKey, overrides),
     error: null,
     source: "store",
   };

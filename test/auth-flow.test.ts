@@ -105,9 +105,9 @@ async function waitForRequests(emitted: EmittedRequest[], count: number) {
 }
 
 function stubFetch(handlers: {
-  models?: (init?: RequestInit) => Response;
-  systemone?: (init?: RequestInit) => Response;
-  decisions?: (input?: RequestInit) => Response;
+  models?: (init?: RequestInit) => Response | Promise<Response>;
+  systemone?: (init?: RequestInit) => Response | Promise<Response>;
+  decisions?: (input?: RequestInit) => Response | Promise<Response>;
 }) {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -390,9 +390,12 @@ test("one plugin switches providers and retains the choice without mixing creden
     try {
       const first = makeContext(fixture.root, options);
       const dispose = await plugin.setup(first.context as never);
-      const unselected = await first.tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
-      assert.match(unselected.content, /Select Jev or Gemini/);
-      const instance = (await first.handlers.get("status")!({}) as { instanceID: string }).instanceID;
+      const autoSelected = await first.tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
+      assert.match(autoSelected.content, /status: complete/);
+      assert.match(autoSelected.content, /provider: jev:/);
+      const firstStatus = (await first.handlers.get("status")!({})) as { instanceID: string; provider: string };
+      assert.equal(firstStatus.provider, "jev");
+      const instance = firstStatus.instanceID;
       assert.deepEqual(await first.handlers.get("selectProvider")!({ provider: "gemini" }), { provider: "gemini", ok: true, instanceID: instance });
       const gemini = await first.tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
       assert.match(gemini.content, /status: complete/);
@@ -421,6 +424,8 @@ test("one plugin switches providers and retains the choice without mixing creden
 test("a key can be stored before selection, and another server instance observes the later choice", async () => {
   const previous = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
+  const previousTypesafe = process.env.TYPESAFE_API_KEY;
+  delete process.env.TYPESAFE_API_KEY;
   const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
   const restore = stubFetch({ decisions: (init) => {
     const body = JSON.parse(String(init?.body)) as { questions: { damaged?: unknown } };
@@ -446,8 +451,260 @@ test("a key can be stored before selection, and another server instance observes
   } finally {
     restore();
     if (previous !== undefined) process.env.GEMINI_API_KEY = previous;
+    if (previousTypesafe !== undefined) process.env.TYPESAFE_API_KEY = previousTypesafe;
     await fixture.cleanup();
   }
+});
+
+test("startup auto-selection picks the first registered provider whose credential verifies", async () => {
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    let verifications = 0;
+    const restore = stubFetch({
+      models: () => { verifications += 1; return new Response("{}", { status: 200 }); },
+      decisions: (init) => {
+        verifications += 1;
+        if (new Headers(init?.headers).get("x-goog-api-key") !== "gemini-key") {
+          return new Response("denied", { status: 401 });
+        }
+        const { questions } = JSON.parse(String(init?.body));
+        const question = questions.damaged ? "damaged" : "relevant";
+        return Response.json({ answers: { [question]: { type: "noul", noul: 0.9 } } });
+      },
+    });
+    try {
+      const options: { storedKey: string; storedGeminiKey: string; decisionProvider: null; savedProvider?: "jev" | "gemini" } = {
+        storedKey: "jev-key", storedGeminiKey: "gemini-key", decisionProvider: null,
+      };
+      const { context, tools, handlers } = makeContext(fixture.root, options);
+      await plugin.setup(context as never);
+      const status = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(status.provider, "jev");
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
+      assert.match(result.content, /provider: jev:jev-test/);
+      assert.match(result.content, /status: complete/);
+      assert.equal(verifications, 2);
+      const reloaded = makeContext(fixture.root, options);
+      await plugin.setup(reloaded.context as never);
+      const afterRestart = (await reloaded.handlers.get("status")!({})) as { provider: string };
+      assert.equal(afterRestart.provider, "jev");
+      assert.equal(verifications, 2);
+    } finally {
+      restore();
+      await fixture.cleanup();
+    }
+  });
+});
+
+test("a dead first credential is skipped in favor of the next verifying provider", async () => {
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    const restore = stubFetch({
+      models: () => new Response("denied", { status: 401 }),
+      decisions: (init) => {
+        if (new Headers(init?.headers).get("x-goog-api-key") !== "gemini-key") {
+          return new Response("denied", { status: 401 });
+        }
+        const { questions } = JSON.parse(String(init?.body));
+        const question = questions.damaged ? "damaged" : "relevant";
+        return Response.json({ answers: { [question]: { type: "noul", noul: 0.9 } } });
+      },
+    });
+    try {
+      const { context, tools, handlers } = makeContext(fixture.root, {
+        storedKey: "dead-jev-key",
+        storedGeminiKey: "gemini-key",
+        decisionProvider: null,
+      });
+      await plugin.setup(context as never);
+      const status = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(status.provider, "gemini");
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
+      assert.match(result.content, /provider: gemini:gemini-decision-1/);
+      assert.match(result.content, /status: complete/);
+    } finally {
+      restore();
+      await fixture.cleanup();
+    }
+  });
+});
+
+test("startup with no credentials sends no verification and searches ask for selection", async () => {
+  const previousGemini = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    let requests = 0;
+    const restore = stubFetch({
+      models: () => { requests += 1; return new Response("{}", { status: 200 }); },
+      systemone: () => { requests += 1; return jevOk(); },
+      decisions: () => { requests += 1; return Response.json({ answers: { relevant: { type: "noul", noul: 0.9 } } }); },
+    });
+    try {
+      const { context, tools, handlers } = makeContext(fixture.root, { decisionProvider: null });
+      await plugin.setup(context as never);
+      const status = (await handlers.get("status")!({})) as { provider: string | null };
+      assert.equal(status.provider, null);
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: HEADLESS });
+      assert.match(result.content, /Select Jev or Gemini/);
+      assert.equal(requests, 0);
+    } finally {
+      restore();
+      await fixture.cleanup();
+    }
+  });
+  if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
+});
+
+test("a stored selection is authoritative and never probes", async () => {
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    let requests = 0;
+    const restore = stubFetch({
+      models: () => { requests += 1; return new Response("{}", { status: 200 }); },
+      decisions: () => { requests += 1; return Response.json({ answers: { damaged: { type: "noul", noul: 0.9 } } }); },
+      systemone: (init) => {
+        requests += 1;
+        return new Headers(init?.headers).get("authorization") === "Bearer stored-jev-key"
+          ? jevOk()
+          : new Response("denied", { status: 401 });
+      },
+    });
+    try {
+      const { context, tools } = makeContext(fixture.root, {
+        storedKey: "stored-jev-key",
+        storedGeminiKey: "gemini-key",
+        savedProvider: "jev",
+        decisionProvider: null,
+      });
+      await plugin.setup(context as never);
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
+      assert.match(result.content, /provider: jev:jev-test/);
+      assert.equal(requests, 1);
+    } finally {
+      restore();
+      await fixture.cleanup();
+    }
+  });
+});
+
+test("a credential stored after auto-selection does not re-steer the winner", async () => {
+  const previousGemini = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    const restore = stubFetch({
+      models: (init) => new Headers(init?.headers).get("authorization") === "Bearer new-jev-key"
+        ? new Response("{}", { status: 200 })
+        : new Response("denied", { status: 401 }),
+      decisions: (init) => {
+        if (new Headers(init?.headers).get("x-goog-api-key") !== "gemini-key") {
+          return new Response("denied", { status: 401 });
+        }
+        const { questions } = JSON.parse(String(init?.body));
+        const question = questions.damaged ? "damaged" : "relevant";
+        return Response.json({ answers: { [question]: { type: "noul", noul: 0.9 } } });
+      },
+    });
+    try {
+      const { context, tools, handlers } = makeContext(fixture.root, {
+        storedGeminiKey: "gemini-key",
+        decisionProvider: null,
+      });
+      await plugin.setup(context as never);
+      const status = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(status.provider, "gemini");
+      const saved = (await handlers.get("submitKey")!({ provider: "jev", key: "new-jev-key" })) as { ok: boolean };
+      assert.equal(saved.ok, true);
+      const afterStatus = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(afterStatus.provider, "gemini");
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
+      assert.match(result.content, /provider: gemini:gemini-decision-1/);
+    } finally {
+      restore();
+      await fixture.cleanup();
+    }
+  });
+  if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
+});
+
+test("a search racing the startup probe resolves inline without waiting for setup", async () => {
+  const previousGemini = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    let releaseProbe: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { releaseProbe = resolve; });
+    const restore = stubFetch({
+      models: () => new Response("denied", { status: 401 }),
+      decisions: async (init) => {
+        await gate;
+        return Response.json({ answers: { damaged: { type: "noul", noul: 0.9 }, relevant: { type: "noul", noul: 0.9 } } });
+      },
+    });
+    try {
+      const { context, tools } = makeContext(fixture.root, {
+        storedGeminiKey: "gemini-key",
+        decisionProvider: null,
+      });
+      const setupStarted = Date.now();
+      await plugin.setup(context as never);
+      assert.ok(Date.now() - setupStarted < 200);
+      let settled = false;
+      const search = tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION }).then((result) => {
+        settled = true;
+        return result;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(settled, false);
+      releaseProbe();
+      const result = await search;
+      assert.match(result.content, /provider: gemini:gemini-decision-1/);
+      assert.match(result.content, /status: complete/);
+    } finally {
+      releaseProbe();
+      restore();
+      await fixture.cleanup();
+    }
+  });
+  if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
+});
+
+test("a dead selected stored key falls through to Gemini and persists the switch", async () => {
+  const previousGemini = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    const restore = stubFetch({
+      systemone: () => new Response("denied", { status: 401 }),
+      decisions: (init) => {
+        const { questions } = JSON.parse(String(init?.body));
+        const question = questions.damaged ? "damaged" : "relevant";
+        return Response.json({ answers: { [question]: { type: "noul", noul: 0.9 } } });
+      },
+    });
+    try {
+      const options: { storedKey: string; storedGeminiKey: string; decisionProvider: null; savedProvider?: "jev" | "gemini" } = {
+        storedKey: "jev-key",
+        storedGeminiKey: "gemini-key",
+        decisionProvider: null,
+      };
+      const { context, tools, handlers } = makeContext(fixture.root, options);
+      await plugin.setup(context as never);
+      const status = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(status.provider, "jev");
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
+      assert.match(result.content, /provider: gemini:gemini-decision-1/);
+      assert.match(result.content, /status: complete/);
+      const after = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(after.provider, "gemini");
+    } finally {
+      restore();
+      if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
+      await fixture.cleanup();
+    }
+  });
+  if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
 });
 
 test("activation failures keep the previous provider and a separately saved target key", async (t) => {

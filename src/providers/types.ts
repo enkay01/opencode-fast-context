@@ -35,7 +35,7 @@ export interface ChooseResult {
 }
 
 export interface DecisionProvider {
-  id: "jev" | "clef" | "gemini";
+  id: "jev" | "gemini";
   model: string;
   /** null disables score-based abstention until this model has been calibrated. */
   minDecision?: number | null;

@@ -299,7 +299,11 @@ export interface ClefConfig {
   baseUrl?: string;
 }
 
-export function createClefProvider(config: ClefConfig): DecisionProvider {
+export interface ClefDecisionProvider extends Omit<DecisionProvider, "id"> {
+  id: "clef";
+}
+
+export function createClefProvider(config: ClefConfig): ClefDecisionProvider {
   const model = config.model ?? "clef-flash";
   const baseUrl = (config.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
   const modelPath = model.startsWith("@cf/") ? model : `@cf/cloudflare/${model}`;

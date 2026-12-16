@@ -21,9 +21,9 @@
 
 - [x] 3.1 Repair the stale `bench/run.ts` provider types/resolution call and add a Gemini arm with matched corpus, limits, output, and redacted raw records; verify the runner's deterministic and schema checks succeed without live keys.
 - [x] 3.2 Add per-request latency, call count, response usage, HTTP error/429, estimated paid cost, and full-search status to paired runs; verify a fixture report regenerates all fields and keeps failures in denominators.
-- [ ] 3.3 Run randomized repeated Jev/Gemini trials on development tasks with the same pinned repositories; calibrate Gemini's threshold on held-back development folds, freeze prompt/threshold hashes, and verify the recorded run manifest identifies every variant and result.
+- [ ] 3.3 ABANDONED (2026-12-16, archived without completing). Run randomized repeated Jev/Gemini trials on development tasks with the same pinned repositories; calibrate Gemini's threshold on held-back development folds, freeze prompt/threshold hashes, and verify the recorded run manifest identifies every variant and result.
 - [x] 3.4 Compare one-request-per-snippet with Gemini multiple-questions-per-request as a separately named variant on development tasks; verify the report covers quality, latency, tokens, quota errors, and candidate-ID mapping for both layouts.
-- [ ] 3.5 Evaluate the frozen candidate against genuinely untouched tasks under `EXPERIMENT_PROTOCOL.md`, publish paired recall/abstention/completion and median/p95 end-to-end latency with uncertainty and limits in `BENCHMARK.md`; verify the report regenerates from raw records and does not call old validation tasks fresh evidence.
+- [ ] 3.5 ABANDONED (2026-12-16, archived without completing). Evaluate the frozen candidate against genuinely untouched tasks under `EXPERIMENT_PROTOCOL.md`, publish paired recall/abstention/completion and median/p95 end-to-end latency with uncertainty and limits in `BENCHMARK.md`; verify the report regenerates from raw records and does not call old validation tasks fresh evidence.
 
 ## 4. Integration gate
 

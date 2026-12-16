@@ -1,0 +1,25 @@
+# Tasks
+
+- [x] 0.1 Archive prerequisite check
+- [ ] 1. Registry derivation (behavior-preserving)
+  - [x] 1.1 Create src/providers/registry.ts
+  - [x] 1.2 Derive ProviderKind/config parsing from registry
+  - [x] 1.3 Derive credential registration from registry
+  - [x] 1.4 Derive auth brokers/status/select-submit in index.ts
+  - [x] 1.5 Derive auth-command tokens from registry ids
+  - [x] 1.6 Remove clef from public unions
+- [ ] 2. TUI registry integration
+  - [x] 2.1 Picker/onboarding/disclosure copy from registry
+  - [x] 2.2 TUI picker test
+- [x] 3. Startup auto-selection
+  - [x] 3.1 Selection routine + inline resolution in search path
+  - [x] 3.2 Background startup probe
+  - [x] 3.3 Wire probe into setup off critical path
+  - [x] 3.4 Later-credential-does-not-re-steer test
+- [x] 4. Priority fallback
+  - [x] 4.1 Fallback discard/auto-select/retry loop
+  - [x] 4.2 Env-key exemption
+  - [x] 4.3 All-credentials-dead path
+- [ ] 5. Integration checks
+  - [ ] 5.1 verify:release + npm test
+  - [ ] 5.2 Manual smoke

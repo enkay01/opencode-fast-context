@@ -1,4 +1,5 @@
 import type { ProviderKind } from "./config.ts";
+import { isProviderId } from "./providers/registry.ts";
 
 export type AuthCommand =
   | { action: "select" | "set" | "status" | "revoke" | "help"; provider?: ProviderKind }
@@ -12,7 +13,7 @@ export function parseAuthCommand(input: string): AuthCommand {
   const action = tokens[0] ?? "";
   const target = tokens[1];
   const provider = (value: string | undefined): ProviderKind | undefined =>
-    value === "jev" || value === "gemini" ? value : undefined;
+    value !== undefined && isProviderId(value) ? value : undefined;
   if (!action && hadAuth) return { action: "set" };
   const direct = provider(action);
   if (hadAuth && direct) return { action: "set", provider: direct };

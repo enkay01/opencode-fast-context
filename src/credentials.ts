@@ -1,4 +1,7 @@
-import type { ProviderOverrides } from "./config.ts";
+import { PROVIDERS, providerById, type ProviderId } from "./providers/registry.ts";
+
+export { verifyGeminiKey as verifyGeminiApiKey, verifyJevKey as verifyApiKey, verificationErrorMessage } from "./providers/registry.ts";
+export type { KeyVerification, ProviderVerifyOptions as VerifyOptions } from "./providers/registry.ts";
 
 /** Integration ID under which Fast Context stores the TypeSafe / Jev key. */
 export const FAST_CONTEXT_INTEGRATION_ID = "fast-context";
@@ -49,16 +52,16 @@ export interface RegistrationLike {
  */
 export async function registerFastContextIntegration(
   integration: IntegrationCredentialApi,
-  provider: "jev" | "gemini" = "jev",
+  provider: ProviderId = "jev",
 ): Promise<RegistrationLike> {
-  const integrationID = provider === "gemini" ? GEMINI_INTEGRATION_ID : FAST_CONTEXT_INTEGRATION_ID;
+  const descriptor = providerById(provider);
   return integration.transform((editor) => {
-    editor.update(integrationID, (item) => {
-      item.name = provider === "gemini" ? "Fast Context (Gemini Decisions)" : FAST_CONTEXT_INTEGRATION_NAME;
+    editor.update(descriptor.integrationID, (item) => {
+      item.name = descriptor.integrationName;
     });
     editor.method.update({
-      integrationID,
-      method: { type: "key", label: provider === "gemini" ? "Gemini API key" : "TypeSafe API key" },
+      integrationID: descriptor.integrationID,
+      method: { type: "key", label: descriptor.keyLabel },
     });
   });
 }
@@ -94,89 +97,8 @@ export async function storeApiKey(
   await integration.connect.key({
     integrationID,
     key: apiKey,
-    label: integrationID === GEMINI_INTEGRATION_ID ? "Fast Context (Gemini Decisions)" : FAST_CONTEXT_INTEGRATION_NAME,
+    label: PROVIDERS.find((provider) => provider.integrationID === integrationID)?.integrationName ?? FAST_CONTEXT_INTEGRATION_NAME,
   });
-}
-
-export type KeyVerification = "valid" | "invalid" | "unverified";
-
-export interface VerifyOptions extends ProviderOverrides {
-  signal?: AbortSignal;
-  timeoutMs?: number;
-}
-
-// Cold connections can take several seconds before a provider responds.
-const DEFAULT_VERIFY_TIMEOUT_MS = 12_000;
-
-/**
- * Probes the TypeSafe API with the candidate key before it is persisted.
- * GET /v1/models is the documented lightweight discovery endpoint: a 2xx
- * proves the key works, 401/403 proves it does not, and anything else
- * (network failure, timeout, unexpected status) is "unverified".
- */
-export async function verifyApiKey(
-  apiKey: string,
-  options: VerifyOptions = {},
-): Promise<KeyVerification> {
-  const baseUrl = (options.endpoint ?? "https://api.typesafe.ai").replace(/\/+$/, "");
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const signals = [AbortSignal.timeout(options.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS)];
-  if (options.signal) signals.push(options.signal);
-
-  let response: Response;
-  try {
-    response = await fetchImpl(`${baseUrl}/v1/models`, {
-      method: "GET",
-      headers: { authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.any(signals),
-    });
-  } catch {
-    return "unverified";
-  }
-
-  if (response.ok) return "valid";
-  if (response.status === 401 || response.status === 403) return "invalid";
-  return "unverified";
-}
-
-/** A source-free decision checks access to the selected model before storage. */
-export async function verifyGeminiApiKey(apiKey: string, options: VerifyOptions = {}): Promise<KeyVerification> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const endpoint = options.endpoint ?? "https://generativelanguage.googleapis.com/v1beta/decisions";
-  let response: Response;
-  try {
-    response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        model: "gemini-decision-1",
-        input: "The package arrived damaged.",
-        questions: { damaged: { type: "noul", instructions: "Is the package damaged?" } },
-      }),
-      signal: AbortSignal.any([AbortSignal.timeout(options.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS), ...(options.signal ? [options.signal] : [])]),
-    });
-  } catch {
-    return "unverified";
-  }
-  if (response.ok) {
-    try {
-      const payload = await response.json() as { answers?: { damaged?: { type?: string; noul?: number } } };
-      const answer = payload.answers?.damaged;
-      return answer?.type === "noul" && typeof answer.noul === "number" && Number.isFinite(answer.noul)
-        ? "valid" : "unverified";
-    } catch {
-      return "unverified";
-    }
-  }
-  if (response.status === 401 || response.status === 403) return "invalid";
-  return "unverified";
-}
-
-export function verificationErrorMessage(result: Exclude<KeyVerification, "valid">): string {
-  if (result === "invalid") {
-    return "TypeSafe rejected this key (HTTP 401/403). Check the key and try again.";
-  }
-  return "Could not reach TypeSafe to verify the key. Check your connection and try again.";
 }
 
 /** Structural view of a client credential entry; matches OpenCode's CredentialEntry. */
@@ -247,6 +169,6 @@ export async function removeFastContextCredentials(
 ): Promise<string[]> {
   const wanted = new Set(credentialIDs);
   const entries = (await api.list()).filter((entry) =>
-    (entry.integrationID === FAST_CONTEXT_INTEGRATION_ID || entry.integrationID === GEMINI_INTEGRATION_ID) && wanted.has(entry.id));
+    PROVIDERS.some((provider) => provider.integrationID === entry.integrationID) && wanted.has(entry.id));
   return removeEntries(api, entries);
 }

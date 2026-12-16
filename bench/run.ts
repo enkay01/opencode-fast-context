@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { exec } from "../src/engine/files.ts";
 import { searchRepository } from "../src/engine/search.ts";
 import { resolveProvider } from "../src/config.ts";
-import { createClefProvider } from "../src/providers/systemone.ts";
+import { createClefProvider, type ClefDecisionProvider } from "../src/providers/systemone.ts";
 import { createGeminiProvider } from "../src/providers/gemini.ts";
 import { DEFAULT_LIMITS, type AblationStage, type Limits, type SearchResult } from "../src/types.ts";
 import { RELEVANCE_CRITERIA, RELEVANCE_INSTRUCTIONS, type DecisionProvider } from "../src/providers/types.ts";
@@ -35,7 +35,7 @@ interface Variant {
   arm: Arm;
   id: string;
   layout: GeminiLayout;
-  provider: DecisionProvider | null;
+  provider: DecisionProvider | ClefDecisionProvider | null;
 }
 
 const ARMS: Record<string, Arm> = {
@@ -73,7 +73,7 @@ interface BenchmarkRecord {
 
 function configureVariant(arm: Arm, layout: GeminiLayout, id: string): Variant {
   if (arm.id === "none") return { arm, id, layout, provider: null };
-  let provider: DecisionProvider | null;
+  let provider: DecisionProvider | ClefDecisionProvider | null;
   if (arm.id === "clef") {
     const { CLOUDFLARE_API_TOKEN: apiToken, CLOUDFLARE_ACCOUNT_ID: accountId } = process.env;
     if (!apiToken || !accountId) throw new Error("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required");

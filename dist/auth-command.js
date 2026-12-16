@@ -1,3 +1,4 @@
+import { isProviderId } from "./providers/registry.js";
 /** `/fast-context` opens the picker; provider names can target either credential directly. */
 export function parseAuthCommand(input) {
     const tokens = input.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -6,7 +7,7 @@ export function parseAuthCommand(input) {
         tokens.shift();
     const action = tokens[0] ?? "";
     const target = tokens[1];
-    const provider = (value) => value === "jev" || value === "gemini" ? value : undefined;
+    const provider = (value) => value !== undefined && isProviderId(value) ? value : undefined;
     if (!action && hadAuth)
         return { action: "set" };
     const direct = provider(action);
