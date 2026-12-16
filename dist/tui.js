@@ -170,8 +170,6 @@ export default Plugin.define({
             void syncAttachment().catch(() => { });
             void refreshStatus();
         };
-        // There is no RPC reconnect event. Refresh status to detect lost bridges
-        // and selection changes made by a different server instance.
         const statusTimer = setInterval(() => { void refreshStatus(); }, 5000);
         void refreshStatus();
         const unsubscribeViewed = context.data.on("session.viewed", refreshAttachment);

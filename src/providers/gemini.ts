@@ -18,7 +18,6 @@ const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 export interface GeminiConfig {
   apiKey: string;
-  /** A Gemini-specific threshold. Omit until a variant has been calibrated. */
   minDecision?: number;
   /** Benchmark-only variant; production uses independent per-candidate calls. */
   layout?: "per-candidate" | "multi-question";

@@ -11,7 +11,6 @@ export interface ScoreResult {
   model: string;
   /** Candidates that could not be scored before the deadline. */
   skipped: number;
-  /** First failed request when other candidates could still be scored. */
   failure?: ProviderFailure;
 }
 

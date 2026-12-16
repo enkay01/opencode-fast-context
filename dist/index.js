@@ -45,7 +45,6 @@ export default Plugin.define({
                     return;
             }
             catch {
-                // A write may have been applied even if its acknowledgement failed.
                 const current = await storedSelection().catch(() => wrote ? provider : undefined);
                 if (current === provider && previous !== provider) {
                     try {
