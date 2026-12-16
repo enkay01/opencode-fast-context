@@ -189,12 +189,28 @@ Use `--scope project` if it was installed locally. Restart OpenCode after changi
 
 Development measurements on a small corpus: median latency was about 89% lower than stock OpenCode with DeepSeek on six tuning tasks (4.8s versus 44.2s), and 73% lower on four validation tasks (5.1s versus 18.6s). Recall@5 on the validation tasks was 0.50 against 1.00 for stock search. Each figure is one run per task on that corpus. Method, sample sizes, and limits are in [BENCHMARK.md](BENCHMARK.md).
 
+## Comment policy
+
+`npm run lint` rejects comments added to TypeScript and JavaScript files relative to the merge base with `main`. It checks staged, unstaged, and untracked files. Generated `dist` files, `node_modules`, coverage output, and non-code files are excluded.
+
+The rule parses each file, so comment-like text in strings, template literals, and regular expressions is allowed. Line comments, block comments, JSDoc, JSX comments, lint suppressions, and TypeScript suppressions are rejected. There are no exceptions. Remove the comment and fix or encode the cause in code.
+
+Use a different base or limit the check to specific paths:
+
+```bash
+npm run lint -- --base origin/main
+npm run lint -- src/engine/search.ts test/ranking.test.ts
+```
+
+The rule checks comment presence. It does not decide whether code needs redesign or whether an external constraint exists.
+
 ## Development
 
 ```bash
 npm test                  # unit and integration tests
 npm run test:corpus       # pinned corpus check (requires bench/repos)
 npm run typecheck
+npm run lint              # reject new code comments
 npm run verify:release    # typecheck, tests, build, API and runtime contract smoke, package and secret checks
 npm run build
 ```
