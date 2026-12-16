@@ -38,6 +38,8 @@
   "scripts": {
     "build": "npm run clean && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "node scripts/lint-no-comments.mjs",
+    "lint:no-comments": "node scripts/lint-no-comments.mjs",
     "test": "node --test test/*.test.ts",
     "test:corpus": "node --test test/corpus.integration.test.ts",
     "verify:release": "node scripts/verify-release.mjs",

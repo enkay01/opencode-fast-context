@@ -26,9 +26,14 @@ jobs:
           curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.2.5
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
       - run: npm ci
+      - name: Lint new code comments
+        run: npm run lint:no-comments -- --base "origin/${{ github.base_ref || 'main' }}"
       - name: Setup smoke with prerequisite checks
         run: npm run smoke:setup
       - run: npm run verify:release
+      - name: Verify Gemini onboarding in OpenCode TUI
+        if: matrix.node == 24
+        run: bash scripts/validate-tui.sh --mock
 
   windows-verification:
     runs-on: windows-latest
@@ -49,6 +54,8 @@ jobs:
       - name: Install OpenCode 2
         run: npm install --global @opencode/cli@2.2.5
       - run: npm ci
+      - name: Lint new code comments
+        run: npm run lint:no-comments -- --base "origin/${{ github.base_ref || 'main' }}"
       - name: Setup smoke with prerequisite checks
         run: npm run smoke:setup
       - run: npm run verify:release
