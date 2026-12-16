@@ -57,6 +57,9 @@ export default Plugin.define({
                 for (const candidate of verified) {
                     if (candidate.result !== "valid")
                         continue;
+                    const picked = await storedSelection().catch(() => undefined);
+                    if (picked)
+                        return picked;
                     try {
                         await persistSelection(candidate.descriptor.id);
                     }

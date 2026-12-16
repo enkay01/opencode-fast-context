@@ -707,6 +707,41 @@ test("a dead selected stored key falls through to Gemini and persists the switch
   if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
 });
 
+test("a pick made while the startup probe verifies is not overwritten", async () => {
+  const previousGemini = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    let releaseVerify: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { releaseVerify = resolve; });
+    const restore = stubFetch({
+      decisions: async () => {
+        await gate;
+        return Response.json({ answers: { damaged: { type: "noul", noul: 0.9 } } });
+      },
+    });
+    try {
+      const options: { storedGeminiKey: string; decisionProvider: null; savedProvider?: "jev" | "gemini" } = {
+        storedGeminiKey: "gemini-key",
+        decisionProvider: null,
+      };
+      const { context, handlers } = makeContext(fixture.root, options);
+      await plugin.setup(context as never);
+      options.savedProvider = "jev";
+      releaseVerify();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(options.savedProvider, "jev");
+      const status = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(status.provider, "jev");
+    } finally {
+      releaseVerify();
+      restore();
+      await fixture.cleanup();
+    }
+  });
+  if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
+});
+
 test("activation failures keep the previous provider and a separately saved target key", async (t) => {
   const fixture = await makeFixture({});
   t.after(fixture.cleanup);
