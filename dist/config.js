@@ -1,42 +1,24 @@
-import { createJevProvider } from "./providers/systemone.js";
-import { createGeminiProvider } from "./providers/gemini.js";
+import { isProviderId, providerById, providerIdList } from "./providers/registry.js";
 import { normalizeAutoInvoke } from "./guidance.js";
-function createProvider(kind, apiKey, overrides) {
-    const transport = overrides.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {};
-    return kind === "gemini"
-        ? createGeminiProvider({
-            apiKey,
-            ...transport,
-            ...(overrides.endpoint ? { endpoint: overrides.endpoint } : {}),
-            ...(overrides.geminiMinDecision === undefined ? {} : { minDecision: overrides.geminiMinDecision }),
-        })
-        : createJevProvider({ apiKey, ...transport, ...(overrides.endpoint ? { baseUrl: overrides.endpoint } : {}) });
-}
 export function readPublicConfig(options) {
     const config = { autoInvoke: normalizeAutoInvoke(options?.autoInvoke) };
-    if (options?.decisionProvider === "jev") {
-        config.decisionProvider = "jev";
+    const requested = options?.decisionProvider;
+    if (isProviderId(requested)) {
+        config.decisionProvider = requested;
     }
-    else if (options?.decisionProvider === "gemini") {
-        config.decisionProvider = "gemini";
-    }
-    else if (options?.decisionProvider !== undefined) {
-        config.providerError = 'Invalid decisionProvider: use "jev" or "gemini".';
+    else if (requested !== undefined) {
+        config.providerError = `Invalid decisionProvider: use ${providerIdList()}.`;
     }
     return config;
 }
 export function resolveProvider(env = process.env, overrides = {}, kind = "jev") {
-    const apiKey = kind === "gemini" ? env.GEMINI_API_KEY : env.TYPESAFE_API_KEY;
+    const descriptor = providerById(kind);
+    const apiKey = env[descriptor.envVarName];
     if (!apiKey) {
-        return {
-            provider: null,
-            error: kind === "gemini"
-                ? "GEMINI_API_KEY is not set and no Gemini credential is stored in OpenCode. Set GEMINI_API_KEY or run /fast-context auth in an interactive OpenCode session."
-                : "TYPESAFE_API_KEY is not set and no Fast Context credential is stored in OpenCode. Set TYPESAFE_API_KEY in the environment, or run /fast-context auth in an interactive OpenCode session to store a key. Fast Context does not fall back to local ranking.",
-        };
+        return { provider: null, error: descriptor.missingCredentialError };
     }
     return {
-        provider: createProvider(kind, apiKey, overrides),
+        provider: descriptor.createProvider(apiKey, overrides),
         error: null,
         source: "env",
     };
@@ -56,7 +38,7 @@ export async function resolveProviderAsync(env = process.env, overrides = {}, re
     if (!storedKey)
         return fromEnv;
     return {
-        provider: createProvider(kind, storedKey, overrides),
+        provider: providerById(kind).createProvider(storedKey, overrides),
         error: null,
         source: "store",
     };

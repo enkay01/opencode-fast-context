@@ -1,4 +1,6 @@
-import type { ProviderOverrides } from "./config.ts";
+import { type ProviderId } from "./providers/registry.ts";
+export { verifyGeminiKey as verifyGeminiApiKey, verifyJevKey as verifyApiKey, verificationErrorMessage } from "./providers/registry.ts";
+export type { KeyVerification, ProviderVerifyOptions as VerifyOptions } from "./providers/registry.ts";
 /** Integration ID under which Fast Context stores the TypeSafe / Jev key. */
 export declare const FAST_CONTEXT_INTEGRATION_ID = "fast-context";
 export declare const GEMINI_INTEGRATION_ID = "fast-context-gemini";
@@ -54,28 +56,13 @@ export interface RegistrationLike {
  * Registers the Fast Context integration and its key method so OpenCode's
  * credential store accepts and resolves TypeSafe keys for this plugin.
  */
-export declare function registerFastContextIntegration(integration: IntegrationCredentialApi, provider?: "jev" | "gemini"): Promise<RegistrationLike>;
+export declare function registerFastContextIntegration(integration: IntegrationCredentialApi, provider?: ProviderId): Promise<RegistrationLike>;
 /** Returns the active stored key, or undefined when none resolves to a key credential. */
 export declare function resolveStoredApiKey(integration: IntegrationCredentialApi, integrationID?: string): Promise<string | undefined>;
 /** Whether any credential connection is active for the Fast Context integration. */
 export declare function hasStoredCredential(integration: IntegrationCredentialApi, integrationID?: string): Promise<boolean>;
 /** Persists a validated key through OpenCode's integration credential store. */
 export declare function storeApiKey(integration: IntegrationCredentialApi, apiKey: string, integrationID?: string): Promise<void>;
-export type KeyVerification = "valid" | "invalid" | "unverified";
-export interface VerifyOptions extends ProviderOverrides {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-}
-/**
- * Probes the TypeSafe API with the candidate key before it is persisted.
- * GET /v1/models is the documented lightweight discovery endpoint: a 2xx
- * proves the key works, 401/403 proves it does not, and anything else
- * (network failure, timeout, unexpected status) is "unverified".
- */
-export declare function verifyApiKey(apiKey: string, options?: VerifyOptions): Promise<KeyVerification>;
-/** A source-free decision checks access to the selected model before storage. */
-export declare function verifyGeminiApiKey(apiKey: string, options?: VerifyOptions): Promise<KeyVerification>;
-export declare function verificationErrorMessage(result: Exclude<KeyVerification, "valid">): string;
 /** Structural view of a client credential entry; matches OpenCode's CredentialEntry. */
 export interface CredentialEntryLike {
     id: string;

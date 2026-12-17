@@ -1,3 +1,4 @@
+import { type ProviderId, type ProviderOverrides } from "./providers/registry.ts";
 import type { DecisionProvider } from "./providers/types.ts";
 import { type AutoInvoke } from "./guidance.ts";
 /** Public V1 configuration. Anything else is ignored. */
@@ -7,11 +8,11 @@ export interface FastContextConfig {
      * `fast_context_search`; "off" adds nothing. Neither mode calls a provider.
      */
     autoInvoke?: AutoInvoke;
-    decisionProvider?: "jev" | "gemini";
+    decisionProvider?: ProviderId;
     /** Set by public option parsing so invalid selections fail before outbound work. */
     providerError?: string;
 }
-export type ProviderKind = "jev" | "gemini";
+export type ProviderKind = ProviderId;
 export interface ProviderResolution {
     provider: DecisionProvider | null;
     /** Set when Jev cannot be configured. Never contains credential material. */
@@ -19,12 +20,7 @@ export interface ProviderResolution {
     /** Which credential source supplied the key, when one did. */
     source?: "env" | "store";
 }
-/** Internal test seam; never exposed through plugin options. */
-export interface ProviderOverrides {
-    fetchImpl?: typeof fetch;
-    endpoint?: string;
-    geminiMinDecision?: number;
-}
+export type { ProviderOverrides };
 export declare function readPublicConfig(options: Record<string, unknown> | undefined): FastContextConfig;
 export declare function resolveProvider(env?: NodeJS.ProcessEnv, overrides?: ProviderOverrides, kind?: ProviderKind): ProviderResolution;
 /**

@@ -89,7 +89,7 @@ export async function runFastContext(options) {
             ...(options.signal ? { signal: options.signal } : {}),
         });
         if (checked && source && result.status !== "cancelled")
-            options.onProviderOutcome?.(source, failure);
+            options.onProviderOutcome?.(provider.id, source, failure);
         return result;
     };
     let authStatus = null;
@@ -104,6 +104,23 @@ export async function runFastContext(options) {
         }
         catch {
             // Cleanup is best effort; the fallback reason still tells the user.
+        }
+        for (const candidate of options.fallbackProviders ?? []) {
+            if (candidate.id === selected)
+                continue;
+            const candidateResolution = await resolveProviderAsync(process.env, overrides, async () => candidate.credentials.resolveStored(), candidate.id);
+            if (!candidateResolution.provider)
+                continue;
+            authStatus = null;
+            const retry = await runSearch(candidateResolution.provider, candidateResolution.source, capture);
+            if (authStatus === null)
+                return retry;
+            if (candidateResolution.source === "store") {
+                try {
+                    await candidate.credentials.discardStored?.();
+                }
+                catch { }
+            }
         }
         if (credentials?.requestAuth) {
             const outcome = await credentials.requestAuth("expired", options.signal, options.sessionID);

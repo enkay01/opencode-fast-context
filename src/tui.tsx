@@ -4,13 +4,13 @@ import { createSignal } from "solid-js";
 import { parseAuthCommand } from "./auth-command.ts";
 import { FastContextAuthRpc, type AuthStatus } from "./auth-rpc.ts";
 import {
-  FAST_CONTEXT_INTEGRATION_ID,
-  GEMINI_INTEGRATION_ID,
   removeAllFastContextCredentials,
   removeFastContextCredentials,
   removeStaleFastContextCredentials,
 } from "./credentials.ts";
 import { applyMaskDelta, createMaskState, SECRET_MASK } from "./mask.ts";
+import { PROVIDERS, providerById, type ProviderDescriptor, type ProviderId } from "./providers/registry.ts";
+import { pickerOptions } from "./tui-picker.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -31,7 +31,7 @@ const statusTime = (time: number) => new Date(time).toLocaleTimeString([], { hou
 interface AuthRequestEvent {
   requestId: string;
   reason: "missing" | "expired";
-  provider: "jev" | "gemini";
+  provider: ProviderId;
 }
 
 /**
@@ -40,7 +40,7 @@ interface AuthRequestEvent {
  * host renderer; only the host-owned dialog shell renders it.
  */
 function MaskedKeyPrompt(props: {
-  provider: "jev" | "gemini";
+  descriptor: ProviderDescriptor;
   title: string;
   description: string;
   placeholder?: string;
@@ -62,7 +62,7 @@ function MaskedKeyPrompt(props: {
 
   const showBusy = (value: boolean) => {
     busy = value;
-    if (footerText) footerText.content = busy ? `Verifying with ${props.provider === "gemini" ? "Google" : "TypeSafe"}…` : PROMPT_FOOTER;
+    if (footerText) footerText.content = busy ? `Verifying with ${props.descriptor.serviceName}…` : PROMPT_FOOTER;
   };
 
   const handleInput = () => {
@@ -81,7 +81,7 @@ function MaskedKeyPrompt(props: {
     if (busy) return;
     const key = mask.secret;
     if (!key) {
-      showError(`Enter your ${props.provider === "gemini" ? "Gemini" : "TypeSafe"} API key.`);
+      showError(`Enter your ${props.descriptor.keyServiceName} API key.`);
       return;
     }
     showBusy(true);
@@ -119,7 +119,7 @@ function MaskedKeyPrompt(props: {
           input = el;
           if (el) setTimeout(() => el.focus(), 1);
         }}
-        placeholder={props.placeholder ?? (props.provider === "gemini" ? "Gemini API key" : "TypeSafe API key")}
+        placeholder={props.placeholder ?? props.descriptor.keyLabel}
         maxLength={512}
         onInput={handleInput}
         onSubmit={() => void handleSubmit()}
@@ -164,11 +164,11 @@ export default Plugin.define({
       },
     });
     void refreshStatus();
-    const activeProvider = async (): Promise<"jev" | "gemini" | null> => {
-      const status = (await client.status({})) as { provider: "jev" | "gemini" | null };
+    const activeProvider = async (): Promise<ProviderId | null> => {
+      const status = (await client.status({})) as { provider: ProviderId | null };
       return status.provider;
     };
-    const credentialID = (provider: "jev" | "gemini") => provider === "gemini" ? GEMINI_INTEGRATION_ID : FAST_CONTEXT_INTEGRATION_ID;
+    const credentialID = (provider: ProviderId) => providerById(provider).integrationID;
 
     /** Root sessions this TUI is showing. Subagent sessions never prompt. */
     const interactiveSessions = (): string[] => {
@@ -220,7 +220,7 @@ export default Plugin.define({
 
     /** Shows the masked prompt; resolves after save or cancel. */
     const collectKey = (options: {
-      provider: "jev" | "gemini";
+      descriptor: ProviderDescriptor;
       title: string;
       description: string;
       requestId?: string;
@@ -240,14 +240,14 @@ export default Plugin.define({
         context.ui.dialog.show(
           () => (
             <MaskedKeyPrompt
-              provider={options.provider}
+              descriptor={options.descriptor}
               title={options.title}
               description={options.description}
               submit={async (key) => {
                 try {
                   const result = (await client.submitKey({
                     ...(options.requestId ? { requestId: options.requestId } : {}),
-                    provider: options.provider,
+                    provider: options.descriptor.id,
                     key,
                   })) as { ok: boolean; error?: string };
                   if (!result.ok) return result.error ?? "Could not save the key.";
@@ -255,7 +255,7 @@ export default Plugin.define({
                     context.ui.toast.show({ title: "Fast Context", message: "Key saved. Run /fast-context provider to finish setup.", variant: "warning" });
                   }
                   try {
-                    await removeStaleFastContextCredentials(api.credential, credentialID(options.provider));
+                    await removeStaleFastContextCredentials(api.credential, options.descriptor.integrationID);
                   } catch {
                     // The new key is active; stale rows are retried on the next save.
                   }
@@ -301,14 +301,10 @@ export default Plugin.define({
             // The prompt still offers a replacement key.
           }
         }
-        const service = event.provider === "gemini" ? "Google" : "TypeSafe";
-        const title = event.reason === "expired" ? `Fast Context ${service} credential expired` : `Connect Fast Context to ${service}`;
-        const description = event.provider === "gemini"
-          ? "Google receives bounded query and source excerpts. Free-tier data may be reviewed and used to improve products; see aistudio.google.com/docs/terms. The key is verified and stored in OpenCode."
-          : event.reason === "expired"
-            ? "The stored key was rejected by TypeSafe. Enter a replacement key; it is verified live and saved in OpenCode's credential store."
-            : "Fast Context needs a TypeSafe API key for Jev ranking. Enter it once; it is verified live and saved in OpenCode's credential store, not in this project.";
-        await collectKey({ title, description, provider: event.provider, requestId: event.requestId });
+        const descriptor = providerById(event.provider);
+        const title = event.reason === "expired" ? `Fast Context ${descriptor.serviceName} credential expired` : `Connect Fast Context to ${descriptor.serviceName}`;
+        const description = event.reason === "expired" ? descriptor.requestExpiredDescription : descriptor.requestMissingDescription;
+        await collectKey({ title, description, descriptor, requestId: event.requestId });
       });
     };
 
@@ -322,24 +318,21 @@ export default Plugin.define({
         `Selected: ${status.provider ?? "none"}`,
         `Connection: ${connectionLabel(status)}${status.checkedAt === undefined ? "" : ` · ${status.failure ? "checked" : "verified"} ${statusTime(status.checkedAt)}`}`,
         `Server instance: ${status.instanceID}`,
-        `jev: ${credentialLabel(status.jev)} · gemini: ${credentialLabel(status.gemini)}`,
+        PROVIDERS.map((provider) => `${provider.id}: ${credentialLabel(status[provider.id])}`).join(" · "),
         "Use /fast-context provider to switch or /fast-context auth to set up a key.",
       ].join("\n") : "Status unavailable. Check the OpenCode server and retry.";
       await context.ui.dialog.alert({ title: "Fast Context providers", message });
     };
 
-    const chooseProvider = async (): Promise<"jev" | "gemini" | undefined> => {
+    const chooseProvider = async (): Promise<ProviderId | undefined> => {
       const choice = await context.ui.dialog.select({
         title: "Select Fast Context provider",
-        options: [
-          { title: "Gemini Decisions", value: "gemini" as const, description: "Google Gemini API key; Google receives bounded source excerpts" },
-          { title: "Jev", value: "jev" as const, description: "TypeSafe API key" },
-        ],
+        options: pickerOptions(),
       });
       return choice;
     };
 
-    const activate = async (provider: "jev" | "gemini", keySaved = false) => {
+    const activate = async (provider: ProviderId, keySaved = false) => {
       const report = (error: string) => context.ui.toast.show({
         title: "Fast Context",
         message: keySaved ? `Key saved. ${error}` : error,
@@ -371,7 +364,7 @@ export default Plugin.define({
       }
     };
 
-    const selectProvider = async (requested?: "jev" | "gemini") => {
+    const selectProvider = async (requested?: ProviderId) => {
       const provider = requested ?? await chooseProvider();
       if (!provider) return;
       const status = (await client.status({})) as AuthStatus;
@@ -382,7 +375,7 @@ export default Plugin.define({
       }
     };
 
-    const promptAndSave = async (requested?: "jev" | "gemini") => {
+    const promptAndSave = async (requested?: ProviderId) => {
       const status = (await client.status({})) as AuthStatus;
       const provider = requested ?? status.provider ?? await chooseProvider();
       if (!provider) return;
@@ -390,19 +383,18 @@ export default Plugin.define({
         await activate(provider);
         return;
       }
+      const descriptor = providerById(provider);
       const outcome = await collectKey({
-        provider,
+        descriptor,
         title: "Store a Fast Context credential",
-        description: provider === "gemini"
-          ? "Enter your Gemini API key. Google receives bounded source excerpts. Free-tier data may be reviewed and used to improve products; see aistudio.google.com/docs/terms. The key is stored in OpenCode."
-          : "Enter your TypeSafe API key. It is verified live, then saved in OpenCode's credential store. The key is never written to this project or your shell profile.",
+        description: descriptor.storeDescription,
       });
       if (outcome === "saved") {
         await activate(provider, true);
       }
     };
 
-    const revoke = async (requested?: "jev" | "gemini") => {
+    const revoke = async (requested?: ProviderId) => {
       const provider = requested ?? await activeProvider() ?? await chooseProvider();
       if (!provider) return;
       const confirmed = await context.ui.dialog.confirm({
@@ -439,7 +431,13 @@ export default Plugin.define({
         case "help":
           await context.ui.dialog.alert({
             title: "Fast Context auth",
-            message: "/fast-context provider - select Jev or Gemini\n/fast-context auth - set up the selected provider\n/fast-context auth gemini - set up Gemini directly\n/fast-context auth status - show both providers\n/fast-context auth revoke - remove the selected provider's stored keys",
+            message: [
+              `/fast-context provider - select ${PROVIDERS.map((provider) => provider.label).join(" or ")}`,
+              "/fast-context auth - set up the selected provider",
+              ...PROVIDERS.slice(1).map((provider) => `/fast-context auth ${provider.id} - set up ${provider.keyServiceName} directly`),
+              "/fast-context auth status - show all providers",
+              "/fast-context auth revoke - remove the selected provider's stored keys",
+            ].join("\n"),
           });
           return;
         case "unknown":
@@ -457,7 +455,7 @@ export default Plugin.define({
         {
           id: "fast-context.auth",
           title: "Fast Context auth",
-          description: "Choose Jev or Gemini, then manage each credential",
+          description: `Choose ${PROVIDERS.map((provider) => provider.label).join(" or ")}, then manage each credential`,
           group: "Fast Context",
           palette: true,
           slash: { name: "fast-context", arguments: true },

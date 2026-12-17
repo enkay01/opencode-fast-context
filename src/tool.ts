@@ -1,6 +1,7 @@
 import {
   resolveProviderAsync,
   type FastContextConfig,
+  type ProviderKind,
   type ProviderOverrides,
 } from "./config.ts";
 import { searchRepository } from "./engine/search.ts";
@@ -31,6 +32,11 @@ export interface CredentialBroker {
   discardStored?(): Promise<void>;
 }
 
+export interface FallbackProvider {
+  id: ProviderKind;
+  credentials: CredentialBroker;
+}
+
 export interface RunOptions {
   root: string;
   query: string;
@@ -43,7 +49,8 @@ export interface RunOptions {
   sessionID?: string;
   /** Credential store and interactive prompt bridge; absent means env-only. */
   credentials?: CredentialBroker;
-  onProviderOutcome?: (source: "env" | "store", failure?: ProviderFailure) => void;
+  fallbackProviders?: FallbackProvider[];
+  onProviderOutcome?: (provider: DecisionProvider["id"], source: "env" | "store", failure?: ProviderFailure) => void;
 }
 
 const AUTH_FAILURE_STATUSES = new Set([401, 403]);
@@ -147,7 +154,7 @@ export async function runFastContext(options: RunOptions): Promise<SearchResult>
       }),
       ...(options.signal ? { signal: options.signal } : {}),
     });
-    if (checked && source && result.status !== "cancelled") options.onProviderOutcome?.(source, failure);
+    if (checked && source && result.status !== "cancelled") options.onProviderOutcome?.(provider.id, source, failure);
     return result;
   };
 
@@ -163,6 +170,24 @@ export async function runFastContext(options: RunOptions): Promise<SearchResult>
       await credentials?.discardStored?.();
     } catch {
       // Cleanup is best effort; the fallback reason still tells the user.
+    }
+    for (const candidate of options.fallbackProviders ?? []) {
+      if (candidate.id === selected) continue;
+      const candidateResolution = await resolveProviderAsync(
+        process.env,
+        overrides,
+        async () => candidate.credentials.resolveStored(),
+        candidate.id,
+      );
+      if (!candidateResolution.provider) continue;
+      authStatus = null;
+      const retry = await runSearch(candidateResolution.provider, candidateResolution.source, capture);
+      if (authStatus === null) return retry;
+      if (candidateResolution.source === "store") {
+        try {
+          await candidate.credentials.discardStored?.();
+        } catch {}
+      }
     }
     if (credentials?.requestAuth) {
       const outcome = await credentials.requestAuth("expired", options.signal, options.sessionID);

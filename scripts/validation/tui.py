@@ -505,17 +505,18 @@ def run(mode, profile, output):
 
         def provider_failures(tui):
             scenario = profile / "scenario"
-            for failure in ("429", "timeout", "401", "403"):
+            for failure in ("429", "timeout"):
                 scenario.write_text(failure)
-                expired = failure in ("401", "403")
-                search(tui, "gemini", f"error_{failure}", "fallback_required",
-                       prompt="credential expired" if expired else None)
+                search(tui, "gemini", f"error_{failure}", "fallback_required")
                 tui.wait(f"error ({failure})")
                 tui.provider_status("gemini", f"error ({failure})")
                 scenario.unlink()
-                if expired:
-                    enter_key(tui, "gemini")
-                    tui.connected("gemini")
+            for failure in ("401", "403"):
+                scenario.write_text(failure)
+                search(tui, "jev", f"error_{failure}", "complete")
+                scenario.unlink()
+                enter_key(tui, "gemini")
+                tui.connected("gemini")
             tui.enter("/fast-context auth revoke")
             tui.wait("Revoke Fast Context credential?")
             tui.send("\r")

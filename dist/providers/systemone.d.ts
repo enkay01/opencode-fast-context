@@ -16,4 +16,7 @@ export interface ClefConfig {
     model?: string;
     baseUrl?: string;
 }
-export declare function createClefProvider(config: ClefConfig): DecisionProvider;
+export interface ClefDecisionProvider extends Omit<DecisionProvider, "id"> {
+    id: "clef";
+}
+export declare function createClefProvider(config: ClefConfig): ClefDecisionProvider;
