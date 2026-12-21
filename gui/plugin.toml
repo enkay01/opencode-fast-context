@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "fast-context"
+name = "Fast Context"
+version = "0.2.2"
+contract = "1.22"
+entry = "init.ts"
+description = "Choose the Fast Context decision provider and manage its stored credential"
+capabilities = ["server-rpc"]

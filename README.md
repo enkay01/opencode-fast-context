@@ -34,7 +34,7 @@ It does not build an index, write to the repository, run a background process, o
 ### From GitHub (recommended)
 
 ```bash
-opencode plugin add github:enkay01/opencode-fast-context#v0.2.1
+opencode plugin add github:enkay01/opencode-fast-context#v0.2.2
 opencode plugin list
 ```
 
@@ -43,7 +43,7 @@ This installs the tagged release. npm publication is intentionally not used for 
 ### From a local checkout
 
 ```bash
-git clone --branch v0.2.1 https://github.com/enkay01/opencode-fast-context
+git clone --branch v0.2.2 https://github.com/enkay01/opencode-fast-context
 cd opencode-fast-context
 npm ci
 npm run verify:release
@@ -51,6 +51,10 @@ npm run setup:opencode -- --scope global
 ```
 
 `setup:opencode` adds the absolute checkout path to the global OpenCode configuration, preserves existing plugins, verifies the plugin ID, and prints the removal command. Re-running it is a no-op. Use `--scope project` for a project-local install. No key is required at setup: choose a provider with `/fast-context provider` in the TUI, then enter its key in the masked prompt.
+
+### OpenCode Desktop
+
+OpenCode Desktop loads the same plugin entry from your global or active project `opencode.json(c)`, and this package ships a Desktop GUI part. The `/fast-context` command opens a dialog to pick Jev or Gemini, enter or replace a key, and see which credential each provider has. Desktop and the terminal TUI share the same OpenCode credential store, so a key saved in one works in the other. Desktop asks you to enable the plugin and lists the `server-rpc` capability it uses before it runs.
 
 ### One-shot instruction for an agent
 
@@ -80,9 +84,11 @@ opencode
 
 The environment key always wins. A stored credential is only consulted when no environment key exists, and a rejected environment key never deletes or replaces a stored one.
 
+A stored key belongs to your OpenCode installation, not to a project or session. Once a provider is set up, every new session and every directory reuses it. If the selected provider has no usable key but the other provider does, Fast Context uses the available provider instead of prompting. It prompts only when neither provider has a key, and it replaces a stored key only after the service rejects it (HTTP 401 or 403). Switching between Jev and Gemini reuses each provider's stored key.
+
 ### Interactive onboarding
 
-Run `/fast-context provider` to choose Jev or Gemini in the TUI. A provider without a key opens its own masked prompt. The key is verified live with the chosen service before anything is stored; a rejected key shows an inline error without being saved. Cancelling a switch keeps the previous provider active. A selected provider without a usable key returns `fallback_required` so ordinary tools can continue. The sidebar shows the active provider and its connection state; a key listed as present is not necessarily verified.
+Run `/fast-context provider` to choose Jev or Gemini in the TUI. A provider that already has a key is activated directly; one without a key opens its own masked prompt. The key is verified live with the chosen service before anything is stored; a rejected key shows an inline error without being saved. Cancelling a switch keeps the previous provider active. A selected provider without a usable key returns `fallback_required` so ordinary tools can continue. The sidebar shows the active provider and its connection state; a key listed as present is not necessarily verified.
 
 A stored key that TypeSafe later rejects (HTTP 401 or 403) is treated as expired: the stale record is removed before the replacement prompt appears on the next search. If no interactive client can prompt, the record is removed when one next attaches and the search returns `fallback_required`.
 
@@ -104,7 +110,7 @@ Headless runs (`opencode run`, background jobs, subagents, or sessions the TUI i
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-fast-context@0.2.1"]
+  "plugins": ["opencode-fast-context@0.2.2"]
 }
 ```
 
@@ -114,7 +120,7 @@ To set an option, use the object form:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    { "package": "opencode-fast-context@0.2.1", "options": { "autoInvoke": "off" } }
+    { "package": "opencode-fast-context@0.2.2", "options": { "autoInvoke": "off" } }
   ]
 }
 ```
@@ -126,7 +132,7 @@ Optional plugin options:
 | `autoInvoke` | `"suggest"` or `"off"` | `"suggest"` | Adds one session instruction telling the model when to call `fast_context_search`. |
 | `decisionProvider` | `"jev"` or `"gemini"` | none | Optional initial selection. An invalid value fails before source is sent. |
 
-Run `/fast-context provider` in the OpenCode TUI to select Jev or Gemini. If that provider has no credential, its own masked onboarding prompt opens. A successful key setup activates the provider and confirms persisted status; a cancelled or failed switch retains the previous choice. `/fast-context auth gemini` and `/fast-context auth set jev` each set up and activate the named provider. Without a selection, a search asks you to select a provider and sends no source. The optional `decisionProvider` plugin option sets an initial selection; omit it to control selection in the TUI. No automatic provider switch occurs on error.
+Run `/fast-context provider` in the OpenCode TUI to select Jev or Gemini. If that provider has no credential, its own masked onboarding prompt opens. A successful key setup activates the provider and confirms persisted status; a cancelled or failed switch retains the previous choice. `/fast-context auth gemini` and `/fast-context auth set jev` each set up and activate the named provider. Without a selection, a search asks you to select a provider and sends no source. The optional `decisionProvider` plugin option sets an initial selection; omit it to control selection in the TUI. When the selected provider has no key, the other credentialed provider is used automatically; a rejected stored key is replaced through the prompt.
 
 Gemini uses `GEMINI_API_KEY` from the OpenCode server environment, then a separate OpenCode credential stored under `fast-context-gemini`, then a masked prompt in an interactive TUI. `/fast-context auth status` shows both credential states; `/fast-context auth revoke` removes only the selected provider's stored key. Existing TypeSafe credentials remain under `fast-context` and are retained when switching. Never put either key in plugin options, a repository file, or chat.
 

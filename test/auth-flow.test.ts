@@ -303,12 +303,12 @@ test("a headless 401 queues the rejected record for the next attaching TUI", asy
   });
 });
 
-test("status reports credential sources without exposing values and detach disables prompting", async () => {
+test("status reports credential sources without exposing values", async () => {
   await withoutEnv(async () => {
     const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
     const restore = stubFetch({ systemone: jevOk });
     try {
-      const { context, tools, handlers, emitted } = makeContext(fixture.root, { storedGeminiKey: "stored-gemini-key" });
+      const { context, handlers } = makeContext(fixture.root, { storedGeminiKey: "stored-gemini-key", decisionProvider: null });
       await plugin.setup(context as never);
 
       const status = (await handlers.get("status")!({})) as {
@@ -316,11 +316,24 @@ test("status reports credential sources without exposing values and detach disab
         jev: { env: boolean; stored: boolean };
         gemini: { env: boolean; stored: boolean };
       };
-      assert.equal(status.provider, "jev");
+      assert.equal(status.provider, "gemini");
       assert.deepEqual(status.jev, { env: false, stored: false });
       assert.deepEqual(status.gemini, { env: Boolean(process.env.GEMINI_API_KEY), stored: true });
       assert.ok(!JSON.stringify(status).includes("stored-gemini-key"));
+    } finally {
+      restore();
+      await fixture.cleanup();
+    }
+  });
+});
 
+test("detach disables prompting when no credential exists", async () => {
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    const restore = stubFetch({ systemone: jevOk });
+    try {
+      const { context, tools, handlers, emitted } = makeContext(fixture.root, { decisionProvider: "jev" });
+      await plugin.setup(context as never);
       await handlers.get("attach")!({ sessions: [SESSION] });
       await handlers.get("detach")!({});
       const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
@@ -335,7 +348,9 @@ test("status reports credential sources without exposing values and detach disab
 
 test("Gemini prompt verifies and stores only its own key, then search uses Gemini", async () => {
   const previous = process.env.GEMINI_API_KEY;
+  const previousTypesafe = process.env.TYPESAFE_API_KEY;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.TYPESAFE_API_KEY;
   const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
   const restore = stubFetch({ decisions: (init) => {
     const body = JSON.parse(String(init?.body)) as { questions: { damaged?: unknown } };
@@ -344,7 +359,7 @@ test("Gemini prompt verifies and stores only its own key, then search uses Gemin
       : { relevant: { type: "noul", noul: 0.9 } } }), { status: 200 });
   } });
   try {
-    const { context, tools, handlers, emitted, stored } = makeContext(fixture.root, { decisionProvider: "gemini", storedKey: "jev-stays" });
+    const { context, tools, handlers, emitted, stored } = makeContext(fixture.root, { decisionProvider: "gemini" });
     await plugin.setup(context as never);
     const status = (await handlers.get("status")!({})) as { provider: string; stored: boolean };
     assert.equal(status.provider, "gemini");
@@ -362,6 +377,7 @@ test("Gemini prompt verifies and stores only its own key, then search uses Gemin
   } finally {
     restore();
     if (previous !== undefined) process.env.GEMINI_API_KEY = previous;
+    if (previousTypesafe !== undefined) process.env.TYPESAFE_API_KEY = previousTypesafe;
     await fixture.cleanup();
   }
 });
@@ -421,7 +437,7 @@ test("one plugin switches providers and retains the choice without mixing creden
   if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
 });
 
-test("a key can be stored before selection, and another server instance observes the later choice", async () => {
+test("a stored key is auto-selected and another server instance observes the choice", async () => {
   const previous = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   const previousTypesafe = process.env.TYPESAFE_API_KEY;
@@ -442,7 +458,7 @@ test("a key can be stored before selection, and another server instance observes
     const saved = await first.handlers.get("submitKey")!({ provider: "gemini", key: "test-gemini" }) as { ok: boolean };
     assert.equal(saved.ok, true);
     assert.deepEqual(first.stored, [{ integrationID: GEMINI_INTEGRATION_ID, key: "test-gemini" }]);
-    assert.equal((await first.handlers.get("status")!({}) as { provider: string | null }).provider, null);
+    assert.equal((await first.handlers.get("status")!({}) as { provider: string }).provider, "gemini");
     assert.equal((await first.handlers.get("selectProvider")!({ provider: "gemini" }) as { ok: boolean }).ok, true);
     assert.equal((await second.handlers.get("status")!({}) as { provider: string }).provider, "gemini");
     const result = await second.tools[0]!.execute({ query: "retryDelay" }, { sessionID: HEADLESS });
@@ -456,20 +472,16 @@ test("a key can be stored before selection, and another server instance observes
   }
 });
 
-test("startup auto-selection picks the first registered provider whose credential verifies", async () => {
+test("startup auto-selection picks the first registered provider with a credential without a verification request", async () => {
   await withoutEnv(async () => {
     const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
     let verifications = 0;
     const restore = stubFetch({
       models: () => { verifications += 1; return new Response("{}", { status: 200 }); },
-      decisions: (init) => {
+      systemone: jevOk,
+      decisions: () => {
         verifications += 1;
-        if (new Headers(init?.headers).get("x-goog-api-key") !== "gemini-key") {
-          return new Response("denied", { status: 401 });
-        }
-        const { questions } = JSON.parse(String(init?.body));
-        const question = questions.damaged ? "damaged" : "relevant";
-        return Response.json({ answers: { [question]: { type: "noul", noul: 0.9 } } });
+        return Response.json({ answers: { relevant: { type: "noul", noul: 0.9 } } });
       },
     });
     try {
@@ -480,15 +492,16 @@ test("startup auto-selection picks the first registered provider whose credentia
       await plugin.setup(context as never);
       const status = (await handlers.get("status")!({})) as { provider: string };
       assert.equal(status.provider, "jev");
+      assert.equal(verifications, 0);
       const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
       assert.match(result.content, /provider: jev:jev-test/);
       assert.match(result.content, /status: complete/);
-      assert.equal(verifications, 2);
+      assert.equal(verifications, 0);
       const reloaded = makeContext(fixture.root, options);
       await plugin.setup(reloaded.context as never);
       const afterRestart = (await reloaded.handlers.get("status")!({})) as { provider: string };
       assert.equal(afterRestart.provider, "jev");
-      assert.equal(verifications, 2);
+      assert.equal(verifications, 0);
     } finally {
       restore();
       await fixture.cleanup();
@@ -496,11 +509,11 @@ test("startup auto-selection picks the first registered provider whose credentia
   });
 });
 
-test("a dead first credential is skipped in favor of the next verifying provider", async () => {
+test("a dead first credential falls back to the next provider during a search", async () => {
   await withoutEnv(async () => {
     const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
     const restore = stubFetch({
-      models: () => new Response("denied", { status: 401 }),
+      systemone: () => new Response("denied", { status: 401 }),
       decisions: (init) => {
         if (new Headers(init?.headers).get("x-goog-api-key") !== "gemini-key") {
           return new Response("denied", { status: 401 });
@@ -518,10 +531,12 @@ test("a dead first credential is skipped in favor of the next verifying provider
       });
       await plugin.setup(context as never);
       const status = (await handlers.get("status")!({})) as { provider: string };
-      assert.equal(status.provider, "gemini");
+      assert.equal(status.provider, "jev");
       const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
       assert.match(result.content, /provider: gemini:gemini-decision-1/);
       assert.match(result.content, /status: complete/);
+      const after = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(after.provider, "gemini");
     } finally {
       restore();
       await fixture.cleanup();
@@ -554,6 +569,33 @@ test("startup with no credentials sends no verification and searches ask for sel
     }
   });
   if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
+});
+
+test("a stored credential for another provider is used without a prompt when the selected provider has none", async () => {
+  await withoutEnv(async () => {
+    const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
+    const restore = stubFetch({
+      decisions: () => Response.json({ answers: { damaged: { type: "noul", noul: 0.9 }, relevant: { type: "noul", noul: 0.9 } } }),
+    });
+    try {
+      const { context, tools, handlers, emitted } = makeContext(fixture.root, {
+        storedGeminiKey: "gemini-key",
+        savedProvider: "jev",
+        decisionProvider: null,
+      });
+      await plugin.setup(context as never);
+      await handlers.get("attach")!({ sessions: [SESSION] });
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
+      assert.match(result.content, /provider: gemini:gemini-decision-1/);
+      assert.match(result.content, /status: complete/);
+      assert.equal(emitted.length, 0);
+      const status = (await handlers.get("status")!({})) as { provider: string };
+      assert.equal(status.provider, "gemini");
+    } finally {
+      restore();
+      await fixture.cleanup();
+    }
+  });
 });
 
 test("a stored selection is authoritative and never probes", async () => {
@@ -628,19 +670,14 @@ test("a credential stored after auto-selection does not re-steer the winner", as
   if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
 });
 
-test("a search racing the startup probe resolves inline without waiting for setup", async () => {
+test("startup selection with a stored key does not wait on a provider request", async () => {
   const previousGemini = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   await withoutEnv(async () => {
     const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
-    let releaseProbe: () => void = () => {};
-    const gate = new Promise<void>((resolve) => { releaseProbe = resolve; });
     const restore = stubFetch({
-      models: () => new Response("denied", { status: 401 }),
-      decisions: async (init) => {
-        await gate;
-        return Response.json({ answers: { damaged: { type: "noul", noul: 0.9 }, relevant: { type: "noul", noul: 0.9 } } });
-      },
+      models: () => new Promise<Response>(() => {}),
+      decisions: () => Response.json({ answers: { damaged: { type: "noul", noul: 0.9 }, relevant: { type: "noul", noul: 0.9 } } }),
     });
     try {
       const { context, tools } = makeContext(fixture.root, {
@@ -650,19 +687,10 @@ test("a search racing the startup probe resolves inline without waiting for setu
       const setupStarted = Date.now();
       await plugin.setup(context as never);
       assert.ok(Date.now() - setupStarted < 200);
-      let settled = false;
-      const search = tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION }).then((result) => {
-        settled = true;
-        return result;
-      });
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      assert.equal(settled, false);
-      releaseProbe();
-      const result = await search;
+      const result = await tools[0]!.execute({ query: "retryDelay" }, { sessionID: SESSION });
       assert.match(result.content, /provider: gemini:gemini-decision-1/);
       assert.match(result.content, /status: complete/);
     } finally {
-      releaseProbe();
       restore();
       await fixture.cleanup();
     }
@@ -707,38 +735,33 @@ test("a dead selected stored key falls through to Gemini and persists the switch
   if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
 });
 
-test("a pick made while the startup probe verifies is not overwritten", async () => {
+test("a selection stored during startup is not overwritten by auto-selection", async () => {
   const previousGemini = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   await withoutEnv(async () => {
     const fixture = await makeFixture({ "src/a.ts": "export const retryDelay = 1\n" });
-    let releaseVerify: () => void = () => {};
-    const gate = new Promise<void>((resolve) => { releaseVerify = resolve; });
-    let markVerified: () => void = () => {};
-    const verified = new Promise<void>((resolve) => { markVerified = resolve; });
-    const restore = stubFetch({
-      decisions: async () => {
-        await gate;
-        markVerified();
-        return Response.json({ answers: { damaged: { type: "noul", noul: 0.9 } } });
-      },
-    });
+    const restore = stubFetch({ decisions: () => Response.json({ answers: { damaged: { type: "noul", noul: 0.9 } } }) });
+    let releaseStorage: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { releaseStorage = resolve; });
     try {
       const options: { storedGeminiKey: string; decisionProvider: null; savedProvider?: "jev" | "gemini" } = {
         storedGeminiKey: "gemini-key",
         decisionProvider: null,
       };
       const { context, handlers } = makeContext(fixture.root, options);
+      context.storage.get = async () => {
+        await gate;
+        return options.savedProvider;
+      };
       await plugin.setup(context as never);
       options.savedProvider = "jev";
-      releaseVerify();
-      await verified;
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      releaseStorage();
+      await new Promise((resolve) => setTimeout(resolve, 10));
       assert.equal(options.savedProvider, "jev");
       const status = (await handlers.get("status")!({})) as { provider: string };
       assert.equal(status.provider, "jev");
     } finally {
-      releaseVerify();
+      releaseStorage();
       restore();
       await fixture.cleanup();
     }
