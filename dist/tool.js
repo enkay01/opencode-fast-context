@@ -72,7 +72,6 @@ export async function runFastContext(options) {
         const credentials = credentialsFor(provider);
         return resolveProviderAsync(process.env, overrides, credentials ? async () => credentials.resolveStored() : undefined, provider);
     };
-    /** First provider in preference order with a resolvable key, without prompting. */
     const resolveFirst = async () => {
         for (const provider of providerOrder) {
             const resolution = await resolveProvider(provider);
