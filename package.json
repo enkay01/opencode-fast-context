@@ -1,6 +1,6 @@
 {
   "name": "opencode-fast-context",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Bounded, decision-guided codebase retrieval for OpenCode 2",
   "type": "module",
   "license": "MIT",
@@ -23,6 +23,7 @@
       "import": "./dist/tui.js",
       "default": "./dist/tui.js"
     },
+    "./gui-experimental": "./gui/plugin.toml",
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",
@@ -30,6 +31,7 @@
   "files": [
     "dist/**/*.js",
     "dist/**/*.d.ts",
+    "gui",
     "README.md",
     "CHANGELOG.md",
     "SECURITY.md",

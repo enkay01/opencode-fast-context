@@ -3,6 +3,7 @@ import {
   type FastContextConfig,
   type ProviderKind,
   type ProviderOverrides,
+  type ProviderResolution,
 } from "./config.ts";
 import { searchRepository } from "./engine/search.ts";
 import { normalizeAutoInvoke } from "./guidance.ts";
@@ -122,23 +123,42 @@ export async function runFastContext(options: RunOptions): Promise<SearchResult>
   if (config.providerError) return fallbackResult(options.query, config.providerError);
   const selected = config.decisionProvider ?? "jev";
   const overrides = options.overrides ?? {};
-  const credentials = options.credentials;
-  const storedKey = () => credentials?.resolveStored() ?? Promise.resolve(undefined);
+  const fallbacks = options.fallbackProviders ?? [];
+  const credentialsFor = (provider: ProviderKind): CredentialBroker | undefined =>
+    provider === selected ? options.credentials : fallbacks.find((candidate) => candidate.id === provider)?.credentials;
+  const providerOrder: ProviderKind[] = [
+    selected,
+    ...fallbacks.map((candidate) => candidate.id).filter((id) => id !== selected),
+  ];
 
-  const resolve = () =>
-    resolveProviderAsync(process.env, overrides, credentials ? storedKey : undefined, selected);
+  const resolveProvider = (provider: ProviderKind) => {
+    const credentials = credentialsFor(provider);
+    return resolveProviderAsync(
+      process.env,
+      overrides,
+      credentials ? async () => credentials.resolveStored() : undefined,
+      provider,
+    );
+  };
 
-  let resolution = await resolve();
-
-  if (!resolution.provider && credentials?.requestAuth) {
-    const outcome = await credentials.requestAuth("missing", options.signal, options.sessionID);
-    if (outcome === "saved") {
-      resolution = await resolve();
+  const resolveFirst = async (): Promise<{ provider: ProviderKind; resolution: ProviderResolution } | undefined> => {
+    for (const provider of providerOrder) {
+      const resolution = await resolveProvider(provider);
+      if (resolution.provider) return { provider, resolution };
     }
+    return undefined;
+  };
+
+  let configured = await resolveFirst();
+
+  if (!configured && options.credentials?.requestAuth) {
+    const outcome = await options.credentials.requestAuth("missing", options.signal, options.sessionID);
+    if (outcome === "saved") configured = await resolveFirst();
   }
 
-  if (!resolution.provider) {
-    return fallbackResult(options.query, resolution.error ?? `${selected} is not configured`);
+  if (!configured) {
+    const missing = await resolveProvider(selected);
+    return fallbackResult(options.query, missing.error ?? `${selected} is not configured`);
   }
 
   const runSearch = async (provider: DecisionProvider, source: "env" | "store" | undefined, onAuthFailure: (status: number) => void) => {
@@ -163,50 +183,50 @@ export async function runFastContext(options: RunOptions): Promise<SearchResult>
     if (authStatus === null) authStatus = status;
   };
 
-  let result = await runSearch(resolution.provider, resolution.source, capture);
+  const configuredProvider = configured.resolution.provider;
+  if (!configuredProvider) {
+    return fallbackResult(options.query, configured.resolution.error ?? `${selected} is not configured`);
+  }
+  let result = await runSearch(configuredProvider, configured.resolution.source, capture);
 
-  if (result.status === "fallback_required" && authStatus !== null && resolution.source === "store") {
-    try {
-      await credentials?.discardStored?.();
-    } catch {
-      // Cleanup is best effort; the fallback reason still tells the user.
-    }
-    for (const candidate of options.fallbackProviders ?? []) {
-      if (candidate.id === selected) continue;
-      const candidateResolution = await resolveProviderAsync(
-        process.env,
-        overrides,
-        async () => candidate.credentials.resolveStored(),
-        candidate.id,
-      );
-      if (!candidateResolution.provider) continue;
-      authStatus = null;
-      const retry = await runSearch(candidateResolution.provider, candidateResolution.source, capture);
-      if (authStatus === null) return retry;
-      if (candidateResolution.source === "store") {
-        try {
-          await candidate.credentials.discardStored?.();
-        } catch {}
+  if (result.status === "fallback_required" && authStatus !== null) {
+    const rejectedProvider = configured.provider;
+    const rejectedSource = configured.resolution.source;
+    if (rejectedSource === "store") {
+      try {
+        await credentialsFor(rejectedProvider)?.discardStored?.();
+      } catch {
+        // Cleanup is best effort; the fallback reason still tells the user.
       }
-    }
-    if (credentials?.requestAuth) {
-      const outcome = await credentials.requestAuth("expired", options.signal, options.sessionID);
-      if (outcome === "saved") {
-        const retry = await resolve();
-        if (retry.provider) {
-          authStatus = null;
-          result = await runSearch(retry.provider, retry.source, capture);
-          if (result.status === "fallback_required" && authStatus !== null) {
-            return { ...result, reason: authFailureReason(retry.source, authStatus, selected) };
+      for (const candidate of providerOrder) {
+        if (candidate === rejectedProvider) continue;
+        const candidateResolution = await resolveProvider(candidate);
+        if (!candidateResolution.provider) continue;
+        authStatus = null;
+        const retry = await runSearch(candidateResolution.provider, candidateResolution.source, capture);
+        if (authStatus === null) return retry;
+        if (candidateResolution.source === "store") {
+          try {
+            await credentialsFor(candidate)?.discardStored?.();
+          } catch {}
+        }
+      }
+      const rejectedCredentials = credentialsFor(rejectedProvider);
+      if (rejectedCredentials?.requestAuth) {
+        const outcome = await rejectedCredentials.requestAuth("expired", options.signal, options.sessionID);
+        if (outcome === "saved") {
+          const retry = await resolveProvider(rejectedProvider);
+          if (retry.provider) {
+            authStatus = null;
+            result = await runSearch(retry.provider, retry.source, capture);
+            if (result.status !== "fallback_required" || authStatus === null) return result;
           }
-          return result;
         }
       }
     }
-  }
-
-  if (result.status === "fallback_required" && authStatus !== null) {
-    return { ...result, reason: authFailureReason(resolution.source, authStatus, selected) };
+    if (authStatus !== null) {
+      return { ...result, reason: authFailureReason(rejectedSource, authStatus, rejectedProvider) };
+    }
   }
 
   return result;

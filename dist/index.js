@@ -46,30 +46,27 @@ export default Plugin.define({
         let autoSelectRun;
         const autoSelect = () => {
             autoSelectRun ??= (async () => {
-                const resolved = await Promise.all(PROVIDERS.map(async (descriptor) => {
+                for (const descriptor of PROVIDERS) {
                     const credential = await providerCredential(descriptor.id);
-                    return credential ? { descriptor, ...credential } : undefined;
-                }));
-                const verified = await Promise.all(resolved.flatMap((entry) => entry ? [entry] : []).map(async (candidate) => ({
-                    ...candidate,
-                    result: await candidate.descriptor.verifyKey(candidate.key),
-                })));
-                for (const candidate of verified) {
-                    if (candidate.result !== "valid")
+                    if (!credential)
                         continue;
                     try {
-                        const persisted = await persistSelection(candidate.descriptor.id, true);
+                        const persisted = await persistSelection(descriptor.id, true);
                         if (persisted)
                             return persisted;
                     }
                     catch {
                         return null;
                     }
-                    record(candidate.descriptor.id, candidate.source);
-                    return candidate.descriptor.id;
+                    record(descriptor.id, credential.source);
+                    return descriptor.id;
                 }
                 return null;
-            })();
+            })().then((picked) => {
+                if (!picked)
+                    autoSelectRun = undefined;
+                return picked;
+            });
             return autoSelectRun;
         };
         const selection = async () => {
@@ -187,8 +184,8 @@ export default Plugin.define({
                 if (!candidate)
                     return { provider, ok: false, error: `No ${provider} key is configured.` };
                 const verified = await providerById(provider).verifyKey(candidate);
-                if (verified !== "valid")
-                    return { provider, ok: false, error: verified === "invalid" ? `${provider} rejected the key.` : `Could not verify ${provider} access.` };
+                if (verified === "invalid")
+                    return { provider, ok: false, error: `${provider} rejected the key.` };
                 try {
                     await persistSelection(provider);
                 }

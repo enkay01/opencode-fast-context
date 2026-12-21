@@ -379,7 +379,7 @@ export default Plugin.define({
       const status = (await client.status({})) as AuthStatus;
       const provider = requested ?? status.provider ?? await chooseProvider();
       if (!provider) return;
-      if (status[provider].env) {
+      if (status[provider].env || status[provider].stored) {
         await activate(provider);
         return;
       }
