@@ -522,7 +522,7 @@ def run(mode, profile, output):
             tui.send("\r")
             tui.wait("gemini · no key")
             tui.provider_status("gemini", "no key")
-            search(tui, "none", "revoked", prompt="Connect Fast Context to Google")
+            search(tui, "jev", "revoked")
             enter_key(tui, "gemini")
             tui.connected("gemini")
 
