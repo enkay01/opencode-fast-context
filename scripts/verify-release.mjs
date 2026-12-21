@@ -125,11 +125,13 @@ const packedFiles = packJson[0].files.map((file) => file.path).sort();
 step("package allowlist", () => {
   assert(packedFiles.length > 0, "empty package");
   for (const file of packedFiles) {
-    if (file.startsWith("dist/")) continue;
+    if (file.startsWith("dist/") || file.startsWith("gui/")) continue;
     assert(ALLOWED_TOP.has(file), `unexpected packed file: ${file}`);
   }
   assert(packedFiles.includes("dist/index.js"), "missing dist/index.js");
   assert(packedFiles.includes("dist/index.d.ts"), "missing declarations");
+  assert(packedFiles.includes("gui/plugin.toml"), "missing the Desktop GUI manifest");
+  assert(packedFiles.includes("gui/init.ts"), "missing the Desktop GUI entry");
 });
 
 step("no source, maps, or benchmark files in package", () => {

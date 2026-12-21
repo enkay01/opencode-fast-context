@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+
+Persistent credentials and Desktop support.
+
+- A stored credential is reused across sessions, projects, and directories. Startup selection no longer makes live verification requests, so a new session does not stall or fall back to a prompt when a key already exists.
+- When the selected provider has no usable key, the other provider's environment or stored key is used before any prompt. A prompt appears only when neither provider has a key.
+- `/fast-context auth` activates a provider that already has a stored key instead of asking for it again. Switching between Jev and Gemini keeps both stored credentials.
+- Explicit provider selection is allowed while a key cannot be verified because the service is unreachable; only an HTTP 401 or 403 rejection is refused.
+- Added a Desktop GUI part (`gui/plugin.toml`) with a `/fast-context` command and provider/credential dialog. Desktop and the terminal TUI share the same credential store.
+
 ## 0.2.1
 
 Discovery and deadline fix.
